@@ -10,21 +10,23 @@ final class Delegate: NSObject, NSSpellServerDelegate {
     /// Chromium prüft beim Rechtsklick zudem jedes Wort einzeln, hält beim ersten Fehler an und
     /// ersetzt dann die ganze unterstrichene Stelle. Darum gilt auch das erste Wort eines
     /// Treffers über mehrere Wörter in der Einzelabfrage als falsch.
-    private var recent: [(phrase: String, firstWord: String, replacements: [String])] = []
+    private var recent: [(phrase: String, firstWord: String, finding: Finding)] = []
 
     private func remember(_ found: [Finding], in text: String) {
         for finding in found {
             let phrase = (text as NSString).substring(with: finding.range)
             let firstWord = phrase.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? phrase
             recent.removeAll { $0.phrase == phrase }
-            recent.insert((phrase, firstWord, finding.replacements), at: 0)
+            recent.insert((phrase, firstWord, finding), at: 0)
         }
         recent = Array(recent.prefix(200))
     }
 
     private func recentReplacements(for text: String) -> [String]? {
-        let hits = recent.filter { $0.phrase == text } + recent.filter { $0.phrase != text && $0.firstWord == text }
-        return hits.isEmpty ? nil : hits.flatMap(\.replacements)
+        Settings.refresh()
+        let known = recent.filter { !($0.finding.isSpelling && Settings.isLearned($0.phrase)) }
+        let hits = known.filter { $0.phrase == text } + known.filter { $0.phrase != text && $0.firstWord == text }
+        return hits.isEmpty ? nil : hits.flatMap(\.finding.replacements)
     }
 
     /// Kombinierte Prüfung. Laut NSSpellServer.h muss `offset` auf jede Position addiert werden.
@@ -82,6 +84,16 @@ final class Delegate: NSObject, NSSpellServerDelegate {
             "suggestGuesses: len=\(word.utf16.count) lang=\(language, privacy: .public) guesses=\(guesses.count)")
         return guesses
     }
+
+    func spellServer(_ sender: NSSpellServer, didLearnWord word: String, inLanguage language: String) {
+        log.notice("didLearnWord: len=\(word.utf16.count)")
+        Settings.setLearned(word, true)
+    }
+
+    func spellServer(_ sender: NSSpellServer, didForgetWord word: String, inLanguage language: String) {
+        log.notice("didForgetWord: len=\(word.utf16.count)")
+        Settings.setLearned(word, false)
+    }
 }
 
 let server = NSSpellServer()
@@ -93,5 +105,8 @@ guard server.registerLanguage("de", byVendor: "Rotstift") else {
     log.error("registerLanguage fehlgeschlagen")
     exit(1)
 }
+Settings.refresh()
+Settings.createConfigIfMissing()
+LanguageTool.warmUp(config: Settings.config)
 log.notice("gestartet")
 server.run()
