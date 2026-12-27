@@ -1,38 +1,42 @@
-// Fragt den Dienst so ab wie eine App. Anbieter nur für diesen Prozess wählen:
-// build/probe -NSPreferredSpellServers "((de, Rotstift))"
+// Testsätze aus dem Briefing, abgefragt wie eine App, plus Rechtsklick wie Chromium.
+// swiftc Tests/probe.swift -o build/probe && build/probe   (Rotstift muss als Sprache gewählt sein)
 import AppKit
 
 _ = NSApplication.shared  // ohne NSApplication sieht NSSpellChecker nur Apples Anbieter
 let checker = NSSpellChecker.shared
-print("Sprachen:", checker.availableLanguages.filter { $0.hasPrefix("de") || $0.contains("Rotstift") })
-print("aktuell:", checker.language(), "automatisch:", checker.automaticallyIdentifiesLanguages)
-let language = "de"
-print("setLanguage(\(language)):", checker.setLanguage(language))
-checker.automaticallyIdentifiesLanguages = false
+let tests: [(String, [String])] = [
+    ("Ich möcht3e aber", ["möcht3e"]),
+    ("Ich habe das selbe Problem", ["das selbe"]),
+    ("Ich glaube, das er kommt.", ["das"]),
+    ("Ich weiß nicht ob er kommt.", ["nicht ob"]),
+    ("😀 Schöne Grüsse aus Moosach", ["Grüsse"]),
+    ("Das ist halt eigentlich irgendwie ganz gut.", []),
+    ("This is a eror.", ["a", "eror"]),  // LanguageTool meldet zu Recht auch a -> an
+    ("Erster Satz.\nIch weiß nicht ob er kommt.", ["nicht ob"]),
+    ("Servus", []),
+]
 
-for text in ["Ich möcht3e aber", "Ich habe das selbe Problem", "😀 Ich möcht3e das selbe", "Erster Satz.\nZweiter: möcht3e"] {
-    let ns = text as NSString
-    var hits: [String] = []
-    for r in checker.check(text, range: NSRange(location: 0, length: ns.length),
-                           types: NSTextCheckingResult.CheckingType.spelling.rawValue,
-                           options: nil, inSpellDocumentWithTag: 0, orthography: nil, wordCount: nil) {
-        let guesses = checker.guesses(forWordRange: r.range, in: text, language: language, inSpellDocumentWithTag: 0) ?? []
-        hits.append("\(r.range) '\(ns.substring(with: r.range))' -> \(guesses)")
-    }
-    let old = checker.checkSpelling(of: text, startingAt: 0)
-    print("\(text.debugDescription)\n   kombiniert: \(hits)\n   einzeln: \(old)")
-}
-
-/// Ablauf wie Chromium beim Rechtsklick: Wort für Wort, Halt beim ersten Fehler.
-func rightClick(_ phrase: String) -> String {
+func rightClick(_ phrase: String) -> [String] {
     for word in phrase.split(separator: " ").map(String.init) {
-        let hit = checker.checkSpelling(of: word, startingAt: 0, language: nil, wrap: false,
-                                        inSpellDocumentWithTag: 0, wordCount: nil)
-        guard hit.length > 0 else { continue }
-        let guesses = checker.guesses(forWordRange: hit, in: word, language: checker.language(), inSpellDocumentWithTag: 0) ?? []
-        return "Halt bei '\(word)' \(hit) -> \(guesses)"
+        let hit = checker.checkSpelling(of: word, startingAt: 0, language: nil, wrap: false, inSpellDocumentWithTag: 0, wordCount: nil)
+        if hit.length > 0 {
+            return checker.guesses(forWordRange: hit, in: word, language: checker.language(), inSpellDocumentWithTag: 0) ?? []
+        }
     }
-    return "kein Vorschlag"
+    return []
 }
-print("Rechtsklick wie Chromium:")
-for phrase in ["das selbe", "möcht3e", "selbe", "Problem"] { print("   \(phrase): \(rightClick(phrase))") }
+
+for (text, expected) in tests {
+    let ns = text as NSString
+    let started = Date()
+    let results = checker.check(text, range: NSRange(location: 0, length: ns.length),
+                                types: NSTextCheckingResult.CheckingType.spelling.rawValue,
+                                options: nil, inSpellDocumentWithTag: 0, orthography: nil, wordCount: nil)
+    let ms = Int(Date().timeIntervalSince(started) * 1000)
+    let hits = results.map { ns.substring(with: $0.range) }
+    print(hits == expected ? "OK  " : "ABWEICHUNG", text.debugDescription, "\(ms) ms")
+    for (hit, result) in zip(hits, results) {
+        let guesses = checker.guesses(forWordRange: result.range, in: text, language: checker.language(), inSpellDocumentWithTag: 0) ?? []
+        print("      '\(hit)' \(result.range) Vorschlag: \(guesses) | Rechtsklick in Claude: \(rightClick(hit))")
+    }
+}

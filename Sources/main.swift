@@ -4,51 +4,27 @@ import os
 // Getippten Text nie loggen, nur Längen, Anzahlen und Methodennamen.
 let log = Logger(subsystem: "de.hanneskl.rotstift", category: "server")
 
-struct Finding {
-    let range: NSRange  // UTF-16
-    let replacements: [String]
-}
-
-/// M0: zwei feste Treffer, noch ohne LanguageTool.
-func findings(in text: String) -> [Finding] {
-    let fixed = [("möcht3e", "möchte"), ("das selbe", "dasselbe")]
-    let ns = text as NSString
-    var result: [Finding] = []
-    for (wrong, right) in fixed {
-        var start = 0
-        while start < ns.length {
-            let hit = ns.range(
-                of: wrong, options: .caseInsensitive,
-                range: NSRange(location: start, length: ns.length - start))
-            if hit.location == NSNotFound { break }
-            result.append(Finding(range: hit, replacements: [right]))
-            start = NSMaxRange(hit)
-        }
-    }
-    return result.sorted { $0.range.location < $1.range.location }
-}
-
 final class Delegate: NSObject, NSSpellServerDelegate {
 
-    /// Zuletzt gemeldete Treffer über mehrere Wörter, nur im Speicher.
-    /// Chromium prüft beim Rechtsklick jedes Wort einzeln, hält beim ersten Fehler an und
-    /// ersetzt dann die ganze unterstrichene Stelle. Darum gilt das erste Wort eines solchen
-    /// Treffers in der Einzelabfrage als falsch und bekommt dessen Vorschläge.
-    private var recentPhrases: [(firstWord: String, replacements: [String])] = []
+    /// Zuletzt gemeldete Treffer, nur im Speicher. Vorschläge fragt macOS getrennt und ohne Satz ab.
+    /// Chromium prüft beim Rechtsklick zudem jedes Wort einzeln, hält beim ersten Fehler an und
+    /// ersetzt dann die ganze unterstrichene Stelle. Darum gilt auch das erste Wort eines
+    /// Treffers über mehrere Wörter in der Einzelabfrage als falsch.
+    private var recent: [(phrase: String, firstWord: String, replacements: [String])] = []
 
     private func remember(_ found: [Finding], in text: String) {
         for finding in found {
-            let words = (text as NSString).substring(with: finding.range).split(whereSeparator: \.isWhitespace)
-            guard words.count > 1 else { continue }
-            let entry = (firstWord: String(words[0]), replacements: finding.replacements)
-            recentPhrases.removeAll { $0 == entry }
-            recentPhrases.insert(entry, at: 0)
+            let phrase = (text as NSString).substring(with: finding.range)
+            let firstWord = phrase.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? phrase
+            recent.removeAll { $0.phrase == phrase }
+            recent.insert((phrase, firstWord, finding.replacements), at: 0)
         }
-        recentPhrases = Array(recentPhrases.prefix(50))
+        recent = Array(recent.prefix(200))
     }
 
-    private func phraseReplacements(forFirstWord word: String) -> [String] {
-        recentPhrases.filter { $0.firstWord == word }.flatMap(\.replacements)
+    private func recentReplacements(for text: String) -> [String]? {
+        let hits = recent.filter { $0.phrase == text } + recent.filter { $0.phrase != text && $0.firstWord == text }
+        return hits.isEmpty ? nil : hits.flatMap(\.replacements)
     }
 
     /// Kombinierte Prüfung. Laut NSSpellServer.h muss `offset` auf jede Position addiert werden.
@@ -60,7 +36,7 @@ final class Delegate: NSObject, NSSpellServerDelegate {
         wordCount.pointee = -1
         // Alles als Rechtschreibfehler melden: Chromium fragt nur diesen Typ ab.
         let wantsSpelling = checkingTypes & NSTextCheckingResult.CheckingType.spelling.rawValue != 0
-        let found = wantsSpelling ? findings(in: stringToCheck) : []
+        let found = wantsSpelling ? LanguageTool.check(stringToCheck) : []
         remember(found, in: stringToCheck)
         log.notice(
             "check: len=\(stringToCheck.utf16.count) offset=\(offset) types=\(checkingTypes) hits=\(found.count)")
@@ -76,17 +52,17 @@ final class Delegate: NSObject, NSSpellServerDelegate {
         wordCount: UnsafeMutablePointer<Int>, countOnly: Bool
     ) -> NSRange {
         wordCount.pointee = -1
-        var found = countOnly ? [] : findings(in: stringToCheck)
-        if !countOnly, found.isEmpty {
-            let replacements = phraseReplacements(forFirstWord: stringToCheck)
-            if !replacements.isEmpty {
-                let whole = NSRange(location: 0, length: stringToCheck.utf16.count)
-                found = [Finding(range: whole, replacements: replacements)]
-            }
+        var found: [Finding] = []
+        if !countOnly, let replacements = recentReplacements(for: stringToCheck) {
+            let whole = NSRange(location: 0, length: stringToCheck.utf16.count)
+            found = [Finding(range: whole, replacements: replacements, ruleID: "")]
+        } else if !countOnly {
+            found = LanguageTool.check(stringToCheck)
+            remember(found, in: stringToCheck)
         }
         log.notice(
             "findMisspelledWord: len=\(stringToCheck.utf16.count) lang=\(language, privacy: .public) countOnly=\(countOnly) hits=\(found.count)")
-        return found.first?.range ?? NSRange(location: NSNotFound, length: 0)
+        return found.min { $0.range.location < $1.range.location }?.range ?? NSRange(location: NSNotFound, length: 0)
     }
 
     /// Alte Einzelmethode: hier nur, um zu sehen, ob sie jemand aufruft.
@@ -101,7 +77,7 @@ final class Delegate: NSObject, NSSpellServerDelegate {
     func spellServer(
         _ sender: NSSpellServer, suggestGuessesForWord word: String, inLanguage language: String
     ) -> [String]? {
-        let guesses = findings(in: word).first?.replacements ?? phraseReplacements(forFirstWord: word)
+        let guesses = recentReplacements(for: word) ?? LanguageTool.check(word).first?.replacements ?? []
         log.notice(
             "suggestGuesses: len=\(word.utf16.count) lang=\(language, privacy: .public) guesses=\(guesses.count)")
         return guesses
