@@ -3,6 +3,7 @@
 # Systemeinstellungen ändert das Skript nicht, es merkt sich nur ihren Stand für uninstall.sh.
 set -euo pipefail
 cd "${0:A:h}"
+command -v brew >/dev/null || { echo "Abbruch: Homebrew fehlt, siehe https://brew.sh"; exit 1; }
 
 # Ohne .service-Endung, sonst registriert macOS auch diese Kopie.
 bundle=build/Rotstift
@@ -19,6 +20,7 @@ if [[ ! -d "$before" ]]; then
     done
     if brew list languagetool >/dev/null 2>&1; then
         [[ ! -f "$properties" ]] || cp "$properties" "$before/server.properties"
+        brew services list | grep -q '^languagetool *started' || touch "$before/languagetool-war-aus"
     else
         touch "$before/languagetool-fehlte"
     fi
@@ -26,7 +28,12 @@ fi
 
 # 2. LanguageTool, erreichbar nur auf 127.0.0.1
 brew list languagetool >/dev/null 2>&1 || brew install languagetool
-if ! cmp -s languagetool.properties "$properties"; then
+answer=j
+if [[ -s "$properties" ]] && ! cmp -s languagetool.properties "$properties"; then
+    echo "LanguageTool hat schon eigene Einstellungen: $properties"
+    read -r "answer?Durch die schnelleren von Rotstift ersetzen? uninstall.sh stellt sie wieder her. [j/N] "
+fi
+if [[ "$answer" == [jJ] ]] && ! cmp -s languagetool.properties "$properties"; then
     mkdir -p "${properties:h}"
     cp languagetool.properties "$properties"
     brew services restart languagetool

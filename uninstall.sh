@@ -38,8 +38,9 @@ if [[ -f "$before/languagetool-fehlte" ]]; then
     rm -f "$properties"
 elif [[ -f "$before/server.properties" ]]; then
     cp "$before/server.properties" "$properties"
-    brew services restart languagetool
+    [[ -f "$before/languagetool-war-aus" ]] || brew services restart languagetool
 fi
+[[ ! -f "$before/languagetool-war-aus" ]] || brew services stop languagetool
 
 rm -rf "$folder"
 echo "Entfernt. Offene Apps nehmen die alte Prüfung nach einem Neustart der App wieder."
