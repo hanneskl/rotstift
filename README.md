@@ -8,11 +8,13 @@ App → NSSpellChecker (macOS) → Rotstift.service → LanguageTool auf 127.0.0
 
 ## Installieren
 
-Braucht Xcode und Homebrew.
+Braucht Homebrew. Getestet mit macOS 26 auf einem Mac mit Apple-Chip.
 
-1. `./install.sh`
+1. `git clone https://github.com/hanneskl/rotstift.git && cd rotstift && ./install.sh`
 2. Systemeinstellungen › Tastatur › Rechtschreibung: „Deutsch (Rotstift)“ wählen
 3. Offene Apps neu starten
+
+Hat LanguageTool schon eigene Einstellungen, fragt `install.sh`, bevor es sie ersetzt.
 
 `./uninstall.sh` stellt den Zustand vor der ersten Installation wieder her und löscht auch die gelernten Wörter.
 
@@ -41,3 +43,7 @@ Welche Regel eine Linie auslöst, steht im Log (nur Längen, Zeiten und Regel-ID
 ```bash
 swiftc Tests/probe.swift -o build/probe && build/probe
 ```
+
+## Lizenz
+
+MIT, siehe `LICENSE`. LanguageTool steht unter der LGPL und wird separat per Homebrew installiert.
